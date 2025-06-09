@@ -80,6 +80,7 @@ use core::{
     cmp::Ordering,
     ops::{
         Neg,
+        Not,
         Add,
         AddAssign,
         Sub,
@@ -293,6 +294,15 @@ impl Neg for Complex {
             re: -self.re,
             im: -self.im
         }
+    }
+}
+
+impl Not for Complex {
+    type Output = Self;
+
+    #[inline]
+    fn not(self) -> Self {
+        self.conj()
     }
 }
 

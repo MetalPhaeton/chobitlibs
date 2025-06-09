@@ -11,6 +11,25 @@ fn rand_num(rng: &mut ChobitRand) -> f32 {
 }
 
 #[test]
+fn conj_test() {
+    const COUNT: usize = 1000;
+
+    let mut rng = ChobitRand::new("conj_test".as_bytes());
+
+    for _ in 0..COUNT {
+        let z_re = rand_num(&mut rng);
+        let z_im = rand_num(&mut rng);
+
+        let z = Complex::new(z_re, z_im);
+        let check = Complex::new(z_re, -z_im);
+
+        assert_eq!(z.conj(), check);
+        assert_eq!(!z, check);
+        assert_eq!(!z, z.conj());
+    }
+}
+
+#[test]
 fn add_test() {
     const COUNT: usize = 1000;
 
