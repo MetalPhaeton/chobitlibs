@@ -11,7 +11,7 @@ chobit_module! {
     input_buffer_size = 100;
     output_buffer_size = 200;
 
-    on_created() -> TestObject {
+    on_created(_id: u64) -> TestObject {
         let abc = 99;
         TestObject {value: abc}
     }

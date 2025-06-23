@@ -2781,3 +2781,182 @@ fn chobit_seq_ai_test_4() {
 
     assert_eq!(ai_1, ai_2);
 }
+
+const LEFT: f32 = 1.0;
+const RIGHT: f32 = -1.0;
+
+static BEST_MOVES: [f32; 5] = [LEFT, RIGHT, RIGHT, LEFT, RIGHT];
+
+#[test]
+fn chobit_chain_ai_test_1() {
+    const OUT: usize = 1;
+    const MIDDLE: usize = 32;
+    const IN: usize = 1;
+
+    let mut rng = ChobitRand::new("chobit_chain_ai_test_1".as_bytes());
+
+    let mut ai = ChobitChainAi::<OUT, MIDDLE, IN>::new(Activation::SoftSign);
+    ai.for_each_weight_mut(|val| {
+        *val = rand_num(&mut rng);
+    });
+
+    const EPOCH: usize = 20;
+    const BATCH_SIZE: usize = 10;
+    const RATE: f32 = 0.01;
+
+    let mut ai = ChobitMlChainAi::<OUT, MIDDLE, IN>::new(ai);
+    let mut left_caches: [MlChainAiCache<OUT, MIDDLE, IN>; 5] = [
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new()
+    ];
+    let mut right_caches: [MlChainAiCache<OUT, MIDDLE, IN>; 5] = [
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new(),
+        MlChainAiCache::<OUT, MIDDLE, IN>::new()
+    ];
+    let mut input_error = MathVec::<IN>::new();
+    let mut output_error = MathVec::<OUT>::new();
+    let mut state_error = MathVec::<MIDDLE>::new();
+    let mut prev_state_error_left = MathVec::<MIDDLE>::new();
+    let mut prev_state_error_right = MathVec::<MIDDLE>::new();
+
+    let mut input = MathVec::<IN>::new();
+    let mut output = MathVec::<OUT>::new();
+    let mut state = MathVec::<MIDDLE>::new();
+
+    for _ in 0..EPOCH {
+        for _ in 0..BATCH_SIZE {
+            // ready
+            state.clear();
+            left_caches.iter_mut().zip(right_caches.iter_mut()).for_each(
+                |(left_cache, right_cache)| {
+                    input[0] = LEFT;
+                    ai.ready(&input, &state, left_cache);
+                    let left_score = left_cache.output()[0];
+
+                    input[0] = RIGHT;
+                    ai.ready(&input, &state, right_cache);
+                    let right_score = right_cache.output()[0];
+
+                    if left_score > right_score {
+                        state.copy_from(left_cache.next_state())
+                    } else {
+                        state.copy_from(right_cache.next_state())
+                    }
+                }
+            );
+
+            // study
+            state_error.clear();
+            prev_state_error_left.clear();
+            prev_state_error_right.clear();
+
+            BEST_MOVES.iter().zip(
+                left_caches.iter()
+            ).zip(
+                right_caches.iter()
+            ).rev().for_each(
+                |((best_move, left_cache), right_cache)| {
+                    if left_cache.output()[0] > right_cache.output()[0] {
+                        state_error.copy_from(&prev_state_error_left)
+                    } else {
+                        state_error.copy_from(&prev_state_error_right)
+                    }
+
+                    output[0] = if *best_move == LEFT {
+                        1.0f32
+                    } else {
+                        -1.0f32
+                    };
+
+                    left_cache.calc_output_error(&output, &mut output_error);
+
+                    ai.study(
+                        &output_error,
+                        &state_error,
+                        left_cache,
+                        &mut input_error,
+                        &mut prev_state_error_left
+                    );
+
+                    output[0] = if *best_move == RIGHT {
+                        1.0f32
+                    } else {
+                        -1.0f32
+                    };
+
+                    right_cache.calc_output_error(&output, &mut output_error);
+
+                    ai.study(
+                        &output_error,
+                        &state_error,
+                        right_cache,
+                        &mut input_error,
+                        &mut prev_state_error_right
+                    );
+                }
+            );
+
+        }
+
+        ai.update(RATE);
+    }
+
+    let ai = ai.drop();
+    let mut next_state_left = MathVec::<MIDDLE>::new();
+    let mut next_state_right = MathVec::<MIDDLE>::new();
+    let mut tmpbuf_1 = MathVec::<MIDDLE>::new();
+    let mut tmpbuf_2 = MathVec::<MIDDLE>::new();
+
+    // test
+    state.clear();
+    let mut count: usize = 0;
+    BEST_MOVES.iter().for_each(|best_move| {
+        let left_score = {
+            input[0] = LEFT;
+
+            ai.calc(
+                &input,
+                &state,
+                &mut output,
+                &mut next_state_left,
+                &mut tmpbuf_1,
+                &mut tmpbuf_2
+            );
+
+            output[0]
+        };
+
+        let right_score = {
+            input[0] = RIGHT;
+
+            ai.calc(
+                &input,
+                &state,
+                &mut output,
+                &mut next_state_right,
+                &mut tmpbuf_1,
+                &mut tmpbuf_2
+            );
+
+            output[0]
+        };
+
+        if left_score > right_score {
+            assert_eq!(*best_move, LEFT, "Error {count}");
+
+            state.copy_from(&next_state_left);
+        } else {
+            assert_eq!(*best_move, RIGHT, "Error {count}");
+
+            state.copy_from(&next_state_right);
+        };
+
+        count += 1;
+    });
+}
