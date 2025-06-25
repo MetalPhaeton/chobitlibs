@@ -70,7 +70,6 @@ use alloc::{
 
 use core::{
     mem::size_of,
-    slice::{from_raw_parts, from_raw_parts_mut},
     marker::PhantomData,
     ops::{Deref, DerefMut},
     fmt
@@ -262,15 +261,13 @@ impl SexprHeader {
     /// - _Return_ : If slice length is 4 bytes or more, returns instance. Otherwise returns error.
     #[inline]
     pub fn from_slice(slice: &[u8]) -> Result<Self, SexprHeaderError> {
-        if slice.len() >= HEADER_SIZE {
-            Ok(
-                Self {
-                    body: u32::from_le(unsafe {*(slice.as_ptr() as *const u32)})
-                }
-            )
-        } else {
-            Err(SexprHeaderError::CouldNotConvertFromSlice)
-        }
+        let (slice_2, _) = slice.split_at(HEADER_SIZE);
+
+        Ok(Self {
+            body: u32::from_le_bytes(slice_2.try_into().map_err(
+                |_| SexprHeaderError::CouldNotConvertFromSlice
+            )?)
+        })
     }
 
     /// Creates Nil header.
@@ -698,12 +695,12 @@ macro_rules! def_read_write {
         #[doc = gen_read_doc!($type)]
         #[inline]
         pub fn $read_func_name(&self) -> Result<$type, ChobitSexprError> {
-            let atom = self.atom()?;
+            let (atom, rest) = (self.atom()?).split_at(size_of::<$type>());
 
-            if atom.len() == size_of::<$type>() {
-                unsafe {
-                    Ok(<$type>::from_le(*(atom.as_ptr() as *const $type)))
-                }
+            if rest.len() == 0 {
+                Ok(<$type>::from_le_bytes(atom.try_into().map_err(
+                    |_| ChobitSexprError::CouldNotRead(value_type!($type))
+                )?))
             } else {
                 Err(ChobitSexprError::CouldNotRead(value_type!($type)))
             }
@@ -715,13 +712,11 @@ macro_rules! def_read_write {
             &mut self,
             value: $type
         ) -> Result<(), ChobitSexprError> {
-            let atom = self.atom_mut()?;
+            let (atom, rest) =
+                (self.atom_mut()?).split_at_mut(size_of::<$type>());
 
-            if atom.len() == size_of::<$type>() {
-                unsafe {
-                    *(atom.as_mut_ptr() as *mut $type) = value.to_le();
-                }
-
+            if rest.len() == 0 {
+                atom.copy_from_slice(&value.to_le_bytes());
                 Ok(())
             } else {
                 Err(ChobitSexprError::CouldNotWrite(value_type!($type)))
@@ -798,10 +793,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn atom(&self) -> Result<&[u8], ChobitSexprError> {
         let size = self.get_atom_size()?;
+        let (_, payload) = self.body.split_at(HEADER_SIZE);
 
-        Ok(unsafe {
-            from_raw_parts(self.body.as_ptr().add(HEADER_SIZE), size)
-        })
+        Ok(&payload[..size])
     }
 
     /// Gets mutable payload of atom.
@@ -810,10 +804,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn atom_mut(&mut self) -> Result<&mut [u8], ChobitSexprError> {
         let size = self.get_atom_size()?;
+        let (_, payload) = self.body.split_at_mut(HEADER_SIZE);
 
-        Ok(unsafe {
-            from_raw_parts_mut(self.body.as_mut_ptr().add(HEADER_SIZE), size)
-        })
+        Ok(&mut payload[..size])
     }
 
     #[inline]
@@ -839,13 +832,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn car(&self) -> Result<&ChobitSexpr, ChobitSexprError> {
         let size = self.cons_size()?;
+        let (_, payload) = self.body.split_at(HEADER_SIZE);
 
-        Ok(ChobitSexpr::new(unsafe {
-            from_raw_parts(
-                self.body.as_ptr().add(HEADER_SIZE),
-                size
-            )
-        }))
+        Ok(ChobitSexpr::new(&payload[..size]))
     }
 
     /// Gets mutable car of cons.
@@ -854,13 +843,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn car_mut(&mut self) -> Result<&mut ChobitSexpr, ChobitSexprError> {
         let size = self.cons_size()?;
+        let (_, payload) = self.body.split_at_mut(HEADER_SIZE);
 
-        Ok(ChobitSexpr::new_mut(unsafe {
-            from_raw_parts_mut(
-                self.body.as_mut_ptr().add(HEADER_SIZE),
-                size
-            )
-        }))
+        Ok(ChobitSexpr::new_mut(&mut payload[..size]))
     }
 
     /// Gets immutable cdr of cons.
@@ -869,13 +854,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn cdr(&self) -> Result<&ChobitSexpr, ChobitSexprError> {
         let cdr_pos = self.cons_size()? + HEADER_SIZE;
+        let (_, payload) = self.body.split_at(cdr_pos);
 
-        Ok(ChobitSexpr::new(unsafe {
-            from_raw_parts(
-                self.body.as_ptr().add(cdr_pos),
-                self.body.len() - cdr_pos
-            )
-        }))
+        Ok(ChobitSexpr::new(payload))
     }
 
     /// Gets mutable cdr of cons.
@@ -884,13 +865,9 @@ impl ChobitSexpr {
     #[inline]
     pub fn cdr_mut(&mut self) -> Result<&mut ChobitSexpr, ChobitSexprError> {
         let cdr_pos = self.cons_size()? + HEADER_SIZE;
+        let (_, payload) = self.body.split_at_mut(cdr_pos);
 
-        Ok(ChobitSexpr::new_mut(unsafe {
-            from_raw_parts_mut(
-                self.body.as_mut_ptr().add(cdr_pos),
-                self.body.len() - cdr_pos
-            )
-        }))
+        Ok(ChobitSexpr::new_mut(payload))
     }
 
     /// Gets immutable car and cdr of cons.
@@ -900,22 +877,11 @@ impl ChobitSexpr {
     pub fn car_cdr(
         &self
     ) -> Result<(&ChobitSexpr, &ChobitSexpr), ChobitSexprError> {
-        let car_size = self.cons_size()? + HEADER_SIZE;
+        let car_size = self.cons_size()?;
+        let (_, payload) = self.body.split_at(HEADER_SIZE);
+        let (car, cdr) = payload.split_at(car_size);
 
-        Ok((
-            ChobitSexpr::new(unsafe{
-                from_raw_parts(
-                    self.body.as_ptr().add(HEADER_SIZE),
-                    car_size
-                )
-            }),
-            ChobitSexpr::new(unsafe{
-                from_raw_parts(
-                    self.body.as_ptr().add(car_size),
-                    self.body.len() - car_size
-                )
-            }),
-        ))
+        Ok((ChobitSexpr::new(car), ChobitSexpr::new(cdr)))
     }
 
     def_read_write!(read_i8, write_i8, i8);
@@ -932,14 +898,12 @@ impl ChobitSexpr {
     #[doc = gen_read_doc!(f32)]
     #[inline]
     pub fn read_f32(&self) -> Result<f32, ChobitSexprError> {
-        let atom = self.atom()?;
+        let (atom, rest) = (self.atom()?).split_at(size_of::<f32>());
 
-        if atom.len() == size_of::<f32>() {
-            unsafe {
-                Ok(f32::from_bits(
-                    u32::from_le(*(atom.as_ptr() as *const u32))
-                ))
-            }
+        if rest.len() == 0 {
+            Ok(f32::from_le_bytes(atom.try_into().map_err(
+                |_| ChobitSexprError::CouldNotRead(ValueType::F32)
+            )?))
         } else {
             Err(ChobitSexprError::CouldNotRead(ValueType::F32))
         }
@@ -948,13 +912,10 @@ impl ChobitSexpr {
     #[doc = gen_write_doc!(f32)]
     #[inline]
     pub fn write_f32(&mut self, value: f32) -> Result<(), ChobitSexprError> {
-        let atom = self.atom_mut()?;
+        let (atom, rest) = (self.atom_mut()?).split_at_mut(size_of::<f32>());
 
-        if atom.len() == size_of::<f32>() {
-            unsafe {
-                *(atom.as_mut_ptr() as *mut u32) = value.to_bits().to_le();
-            }
-
+        if rest.len() == 0 {
+            atom.copy_from_slice(&value.to_le_bytes());
             Ok(())
         } else {
             Err(ChobitSexprError::CouldNotWrite(ValueType::F32))
@@ -964,14 +925,12 @@ impl ChobitSexpr {
     #[doc = gen_read_doc!(f64)]
     #[inline]
     pub fn read_f64(&self) -> Result<f64, ChobitSexprError> {
-        let atom = self.atom()?;
+        let (atom, rest) = (self.atom()?).split_at(size_of::<f64>());
 
-        if atom.len() == size_of::<f64>() {
-            unsafe {
-                Ok(f64::from_bits(
-                    u64::from_le(*(atom.as_ptr() as *const u64))
-                ))
-            }
+        if rest.len() == 0 {
+            Ok(f64::from_le_bytes(atom.try_into().map_err(
+                |_| ChobitSexprError::CouldNotRead(ValueType::F64)
+            )?))
         } else {
             Err(ChobitSexprError::CouldNotRead(ValueType::F64))
         }
@@ -980,13 +939,10 @@ impl ChobitSexpr {
     #[doc = gen_write_doc!(f64)]
     #[inline]
     pub fn write_f64(&mut self, value: f64) -> Result<(), ChobitSexprError> {
-        let atom = self.atom_mut()?;
+        let (atom, rest) = (self.atom_mut()?).split_at_mut(size_of::<f64>());
 
-        if atom.len() == size_of::<f64>() {
-            unsafe {
-                *(atom.as_mut_ptr() as *mut u64) = value.to_bits().to_le();
-            }
-
+        if rest.len() == 0 {
+            atom.copy_from_slice(&value.to_le_bytes());
             Ok(())
         } else {
             Err(ChobitSexprError::CouldNotWrite(ValueType::F64))

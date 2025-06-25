@@ -64,16 +64,17 @@ impl ChobitRand {
     fn to_64_array(seed: &[u8]) -> [u64; 4] {
         let array = Self::to_u8_array(seed);
 
-        let ptr = array.as_ptr() as *const u64;
+        let (part_1, rest) = array.split_at(size_of::<u64>());
+        let (part_2, rest) = rest.split_at(size_of::<u64>());
+        let (part_3, rest) = rest.split_at(size_of::<u64>());
+        let (part_4, _) = rest.split_at(size_of::<u64>());
 
-        unsafe {
-            [
-                u64::from_le(*ptr),
-                u64::from_le(*ptr.add(1)),
-                u64::from_le(*ptr.add(2)),
-                u64::from_le(*ptr.add(3))
-            ]
-        }
+        [
+            u64::from_le_bytes(part_1.try_into().unwrap()),
+            u64::from_le_bytes(part_2.try_into().unwrap()),
+            u64::from_le_bytes(part_3.try_into().unwrap()),
+            u64::from_le_bytes(part_4.try_into().unwrap())
+        ]
     }
 
     fn to_u8_array(seed: &[u8]) -> [u8; size_of::<u64>() * 4] {
