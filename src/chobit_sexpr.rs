@@ -261,13 +261,24 @@ impl SexprHeader {
     /// - _Return_ : If slice length is 4 bytes or more, returns instance. Otherwise returns error.
     #[inline]
     pub fn from_slice(slice: &[u8]) -> Result<Self, SexprHeaderError> {
-        let (slice_2, _) = slice.split_at(HEADER_SIZE);
+        Self::from_slice_and_rest(slice).map(|(header, _)| header)
+    }
 
-        Ok(Self {
-            body: u32::from_le_bytes(slice_2.try_into().map_err(
-                |_| SexprHeaderError::CouldNotConvertFromSlice
-            )?)
-        })
+    /// Creates from slice and returns the header and the rest of slice.
+    ///
+    /// - `slice` : Header as byte string.
+    /// - _Return_ : If slice length is 4 bytes or more, returns instance and the rest of slice. Otherwise returns error.
+    #[inline]
+    pub fn from_slice_and_rest(
+        slice: &[u8]
+    ) -> Result<(Self, &[u8]), SexprHeaderError> {
+        let (slice, rest) = slice.split_at(HEADER_SIZE);
+
+        let header_body = u32::from_le_bytes(slice.try_into().map_err(
+            |_| SexprHeaderError::CouldNotConvertFromSlice
+        )?);
+
+        Ok((Self {body: header_body}, rest))
     }
 
     /// Creates Nil header.
