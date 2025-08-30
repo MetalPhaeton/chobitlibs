@@ -781,15 +781,21 @@ impl ChobitSexpr {
         )
     }
 
+    /// Gets immutable payload of atom.
+    ///
+    /// - _Return_ : If it is correct atom, returns its payload. otherwise returns error.
     #[inline]
-    fn get_atom_size(&self) -> Result<usize, ChobitSexprError> {
-        let header = self.header()?;
+    pub fn atom(&self) -> Result<&[u8], ChobitSexprError> {
+        let (header, rest) =
+            SexprHeader::from_slice_and_rest(&self.body).map_err(
+                |error| ChobitSexprError::HeaderError(error)
+            )?;
 
         if header.is_atom() {
             let size = header.size();
 
-            if size <= (self.body.len() - HEADER_SIZE) {
-                Ok(size)
+            if size <= rest.len() {
+                Ok(&rest[..size])
             } else {
                 Err(ChobitSexprError::NotSexpr)
             }
@@ -798,26 +804,48 @@ impl ChobitSexpr {
         }
     }
 
-    /// Gets immutable payload of atom.
-    ///
-    /// - _Return_ : If it is correct atom, returns its payload. otherwise returns error.
-    #[inline]
-    pub fn atom(&self) -> Result<&[u8], ChobitSexprError> {
-        let size = self.get_atom_size()?;
-        let (_, payload) = self.body.split_at(HEADER_SIZE);
-
-        Ok(&payload[..size])
-    }
-
     /// Gets mutable payload of atom.
     ///
     /// - _Return_ : If it is correct atom, returns its payload. otherwise returns error.
     #[inline]
     pub fn atom_mut(&mut self) -> Result<&mut [u8], ChobitSexprError> {
-        let size = self.get_atom_size()?;
-        let (_, payload) = self.body.split_at_mut(HEADER_SIZE);
+        let header = SexprHeader::from_slice(&self.body).map_err(
+            |error| ChobitSexprError::HeaderError(error)
+        )?;
 
-        Ok(&mut payload[..size])
+        let (_, rest) = self.body.split_at_mut(HEADER_SIZE);
+
+        if header.is_atom() {
+            let size = header.size();
+
+            if size <= rest.len() {
+                Ok(&mut rest[..size])
+            } else {
+                Err(ChobitSexprError::NotSexpr)
+            }
+        } else {
+            Err(ChobitSexprError::NotAtom)
+        }
+    }
+
+    #[inline]
+    fn cons_size_and_rest(&self) -> Result<(usize, &[u8]), ChobitSexprError> {
+        let (header, rest) =
+            SexprHeader::from_slice_and_rest(&self.body).map_err(
+                |error| ChobitSexprError::HeaderError(error)
+            )?;
+
+        if header.is_cons() {
+            let size = header.size();
+
+            if size <= rest.len() {
+                Ok((size, rest))
+            } else {
+                Err(ChobitSexprError::NotSexpr)
+            }
+        } else {
+            Err(ChobitSexprError::NotCons)
+        }
     }
 
     #[inline]
@@ -842,8 +870,7 @@ impl ChobitSexpr {
     /// - _Return_ : If it is correct cons, returns its car. otherwise returns error.
     #[inline]
     pub fn car(&self) -> Result<&ChobitSexpr, ChobitSexprError> {
-        let size = self.cons_size()?;
-        let (_, payload) = self.body.split_at(HEADER_SIZE);
+        let (size, payload) = self.cons_size_and_rest()?;
 
         Ok(ChobitSexpr::new(&payload[..size]))
     }
@@ -864,10 +891,10 @@ impl ChobitSexpr {
     /// - _Return_ : If it is correct cons, returns its cdr. otherwise returns error.
     #[inline]
     pub fn cdr(&self) -> Result<&ChobitSexpr, ChobitSexprError> {
-        let cdr_pos = self.cons_size()? + HEADER_SIZE;
-        let (_, payload) = self.body.split_at(cdr_pos);
+        let (size, payload) = self.cons_size_and_rest()?;
+        let (_car, cdr) = payload.split_at(size);
 
-        Ok(ChobitSexpr::new(payload))
+        Ok(ChobitSexpr::new(cdr))
     }
 
     /// Gets mutable cdr of cons.
@@ -888,9 +915,8 @@ impl ChobitSexpr {
     pub fn car_cdr(
         &self
     ) -> Result<(&ChobitSexpr, &ChobitSexpr), ChobitSexprError> {
-        let car_size = self.cons_size()?;
-        let (_, payload) = self.body.split_at(HEADER_SIZE);
-        let (car, cdr) = payload.split_at(car_size);
+        let (size, payload) = self.cons_size_and_rest()?;
+        let (car, cdr) = payload.split_at(size);
 
         Ok((ChobitSexpr::new(car), ChobitSexpr::new(cdr)))
     }
@@ -984,7 +1010,7 @@ impl ChobitSexpr {
     /// assert_eq!(result.as_slice(), [100i32, 200i32, 300i32].as_slice());
     /// ```
     #[inline]
-    pub fn iter(&self) -> Iter {
+    pub fn iter(&self) -> Iter<'_> {
         Iter {body: self}
     }
 }
